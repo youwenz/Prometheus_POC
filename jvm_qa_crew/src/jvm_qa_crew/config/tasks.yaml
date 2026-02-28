@@ -1,0 +1,76 @@
+investigation_task:
+  description: >
+    Investigate the following symptom: '{user_symptom}'
+    
+    You must follow the INVESTIGATION PROTOCOL in your backstory.
+    1. Start by searching for metrics related to the symptom keywords.
+    2. Query raw data for those metrics.
+    3. Analyze the raw JSON values for anomalies (spikes, trends, correlations).
+    4. If you find an anomaly, search for correlated metrics to confirm.
+    5. Continue until you are confident (>80%) or have exhausted relevant metrics.
+    
+    Output your findings as a structured JSON summary including:
+    - Hypotheses tested
+    - Metrics queried (with PromQL)
+    - Raw evidence (summarized trends)
+    - Final diagnosis
+  expected_output: >
+    JSON summary of investigation findings with evidence and diagnosis.
+  agent: scout
+
+validation_task:
+  description: >
+    Review the Scout's investigation findings.
+    1. Check for gaps: Did they check DB if App was slow? Did they check GC if Memory was high?
+    2. If gaps exist, send feedback to Scout to query more metrics.
+    3. If findings are solid, proceed to final report.
+  expected_output: >
+    "Approved" or "Feedback: [list of missing metrics to check]"
+  agent: analyst
+  context:
+    - investigation_task
+
+final_report_task:
+  description: >
+    Create the final Root Cause Analysis (RCA) report.
+    Include:
+    1. Executive Summary
+    2. Evidence (with PromQL queries used)
+    3. Root Cause Diagnosis
+    4. Remediation Plan (with dry-run commands)
+    5. Confidence Score (0-100%)
+    
+    Ensure remediation steps are safe (dry-run first, rollback included).
+  expected_output: >
+    Markdown formatted RCA report.
+  agent: analyst
+  context:
+    - investigation_task
+    - validation_task
+      
+#  # Root Cause Analysis: Database Latency Spike
+#
+#  ### 1. Executive Summary
+#  Between **14:00 and 14:30 UTC**, the application experienced a **300% increase** in API response times. The automated investigation identified a **saturated database connection pool** as the primary bottleneck, caused by an unoptimized reporting query that exhausted available backends.
+#
+#  ### 2. Evidence (PromQL)
+#  #### **A. Connection Saturation**
+#  * **Query:** `pg_stat_database_numbackends / pg_settings_max_connections > 0.8`
+#  * **Result:** Observed peak at **92% utilization**. This threshold indicates that the database was nearly unable to accept new incoming requests.
+#
+#  #### **B. Slow Query Correlation**
+#  * **Query:** `rate(pg_stat_activity_slow_queries_total[5m])`
+#  * **Result:** A sharp spike in slow queries correlated exactly with the connection climb, confirming that long-running transactions were hogging the connection pool.
+#
+#  ### 3. Root Cause Diagnosis
+#  The `Scout` agent identified that the `db_connections_active` metric reached near-maximum capacity. Further deep-dive analysis reveals:
+#  * **Source:** Connections originated from the `reporting-service` pod.
+#  * **State:** The majority of sessions were held open in **"Idle in transaction"** states.
+#  * **Mechanism:** The application opened transactions to fetch data but failed to close them promptly, preventing the connection pooler from recycling the slots for other API requests.
+#
+#  ### 4. Remediation Plan
+#
+#  #### **Step 1: Isolation (Dry-Run)**
+#  Validate the impact of removing the offending service without affecting the main API:
+#  ```bash
+#  kubectl scale deployment reporting-service --replicas=0 --dry-run=client
